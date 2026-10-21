@@ -27,7 +27,7 @@ inkludert api-gw (Envoy), som også må restartes separat etterpå
 "no healthy upstream" etter en full restart.
 
 Husk å oppdatere:
-  - VITE_SUPABASE_ANON_KEY i supabase-chat-app/.env og i Netlify sine
+  - VITE_SUPABASE_ANON_KEY i homelab/.env og i Netlify sine
     environment variables (ny ANON_KEY)
   - SUPABASE_SERVICE_KEY i cronjobben for ups-poller.py (ny SERVICE_ROLE_KEY)
 
