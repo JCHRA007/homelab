@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabaseClient'
+import { fetchAllRows } from './fetchAllRows'
 
 const REFRESH_MS = 60 * 60 * 1000
+const COMPARE_ROWS_SHOWN = 12
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'des']
-const YEAR_COLORS = ['#2a78d6', '#eb6834', '#6b7280']
+// Fargen er fast per årstall, så et år beholder fargen når nye år kommer til.
+// Når årene er flere enn fargene, tegnes de eldste med stiplet linje.
+// Indeks = årstall % 6, så 2025 er blågrønn, 2026 blå, 2027 oransje og 2028 oker.
+const YEAR_COLORS = ['#b8862b', '#6b7280', '#a4342a', '#2a9d8f', '#2a78d6', '#eb6834']
 const BAR_COLOR = '#2a78d6'
 const STATUS_COLOR = { ok: '#3d7a4f', warn: '#b8862b', down: '#a4342a' }
 
@@ -101,10 +106,10 @@ function useHyttaData(enabled) {
     let active = true
 
     const load = async () => {
-      // Hele inneværende og forrige år holder seg under PostgREST sin grense på 1000 rader.
-      const since = `${new Date().getFullYear() - 1}-01-01`
       const [daily, readings, compare] = await Promise.all([
-        supabase.from('hytta_energy_daily').select('day, kwh_homey').gte('day', since).order('day'),
+        fetchAllRows(() =>
+          supabase.from('hytta_energy_daily').select('day, kwh_homey', { count: 'exact' }).order('day')
+        ),
         supabase.from('hytta_meter_readings').select('read_at, kwh').order('read_at'),
         supabase.from('hytta_meter_vs_homey').select('*').order('fra', { ascending: false }),
       ])
@@ -290,18 +295,23 @@ function MonthlyLines({ daily, today }) {
     return Object.keys(byYear)
       .sort()
       .reverse()
-      .map((year, i) => ({
-        year,
-        color: YEAR_COLORS[i % YEAR_COLORS.length],
-        points: Object.entries(byYear[year])
+      .map((year, i) => {
+        const points = Object.entries(byYear[year])
           .map(([month, v]) => ({
             month: Number(month),
             kwh: v.kwh,
             n: v.n,
             dim: new Date(Number(year), Number(month) + 1, 0).getDate(),
           }))
-          .sort((a, b) => a.month - b.month),
-      }))
+          .sort((a, b) => a.month - b.month)
+        return {
+          year,
+          color: YEAR_COLORS[Number(year) % YEAR_COLORS.length],
+          dashed: i >= YEAR_COLORS.length,
+          total: points.reduce((sum, p) => sum + p.kwh, 0),
+          points,
+        }
+      })
   }, [daily])
 
   if (series.length === 0) {
@@ -331,16 +341,15 @@ function MonthlyLines({ daily, today }) {
 
   return (
     <div>
-      {series.length > 1 && (
-        <div style={{ display: 'flex', gap: 16, fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
-          {series.map((x) => (
-            <span key={x.year} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: x.color, display: 'inline-block' }} />
-              {x.year}
-            </span>
-          ))}
-        </div>
-      )}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
+        {series.map((x) => (
+          <span key={x.year} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: x.color, display: 'inline-block' }} />
+            {x.year} · {kwh(x.total)}
+            {x.year === currentYear ? ' hittil' : ''}
+          </span>
+        ))}
+      </div>
       <svg
         ref={svgRef}
         viewBox={`0 0 ${CHART_W} ${CHART_H}`}
@@ -377,6 +386,7 @@ function MonthlyLines({ daily, today }) {
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
+              strokeDasharray={x.dashed ? '5,4' : undefined}
             />
             {x.points.map((p) => {
               const partial = x.year === currentYear && p.month === currentMonth
@@ -402,7 +412,9 @@ function MonthlyLines({ daily, today }) {
 }
 
 function CompareTable({ compare, readings }) {
+  const [showAll, setShowAll] = useState(false)
   const last = readings[readings.length - 1]
+  const rows = showAll ? compare : compare.slice(0, COMPARE_ROWS_SHOWN)
 
   return (
     <div>
@@ -425,7 +437,7 @@ function CompareTable({ compare, readings }) {
               </tr>
             </thead>
             <tbody>
-              {compare.map((r) => (
+              {rows.map((r) => (
                 <tr key={`${r.fra}-${r.til}`}>
                   <td style={s.td}>{formatStamp(r.fra)}</td>
                   <td style={s.td}>{formatStamp(r.til)}</td>
@@ -441,6 +453,11 @@ function CompareTable({ compare, readings }) {
             </tbody>
           </table>
         </div>
+      )}
+      {compare.length > COMPARE_ROWS_SHOWN && (
+        <button type="button" style={s.toggle} onClick={() => setShowAll((v) => !v)}>
+          {showAll ? 'Vis bare de siste ▲' : `Vis alle ${compare.length} ▼`}
+        </button>
       )}
       <p style={{ ...s.muted, fontSize: 12, margin: '8px 0 0' }}>
         Faktor = kWh målt ÷ kWh Homey. Over 1 betyr at måleren viser mer enn Homey ser.
