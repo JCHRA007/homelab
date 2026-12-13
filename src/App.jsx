@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import portrait from './assets/john-portrait.jpg'
-import { supabase } from './supabaseClient'
+import { supabasePublic } from './supabaseClient'
 import HyttaStromCard from './HyttaStrom'
 
 const styles = {
@@ -169,7 +169,7 @@ function useDeviceStatus(deviceId) {
     let active = true
 
     const fetchStatus = () => {
-      supabase
+      supabasePublic
         .from('device_status')
         .select('*')
         .eq('device_id', deviceId)
@@ -339,7 +339,7 @@ function useMetricHistory(deviceId, metrics, enabled) {
     if (!enabled) return
     let active = true
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-    supabase
+    supabasePublic
       .from('device_metrics')
       .select('metric, value, recorded_at')
       .eq('device_id', deviceId)
