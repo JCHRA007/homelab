@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import portrait from './assets/john-portrait.jpg'
 import { supabase } from './supabaseClient'
+import HyttaStromCard from './HyttaStrom'
 
 const styles = {
   page: {
@@ -694,6 +695,7 @@ export default function App() {
             title="Solbidrag"
             subtitle={<>Verdi av solproduksjon<br />(spart + solgt).</>}
           />
+          <HyttaStromCard />
         </div>
       </section>
 
