@@ -43,32 +43,62 @@ function formatStamp(v) {
   })
 }
 
+const shiftDays = (s, n) => dayStr(addDays(parseDay(s), n))
+
+// Samme dato ett år tidligere. 29. februar blir 28. februar når året før ikke er skuddår.
+function sameDayLastYear(s) {
+  const [y, m, d] = s.split('-').map(Number)
+  const lastDay = new Date(y - 1, m, 0).getDate()
+  return `${y - 1}-${pad(m)}-${pad(Math.min(d, lastDay))}`
+}
+
+function sumRange(daily, start, end) {
+  let total = 0
+  let n = 0
+  daily.forEach((r) => {
+    if (r.day >= start && r.day <= end && r.kwh_homey != null) {
+      total += Number(r.kwh_homey)
+      n++
+    }
+  })
+  return { total, n, expected: start > end ? 0 : daysBetween(start, end) }
+}
+
+// Dag og uke sammenlignes med samme ukedager 52 uker tilbake (helgene på hytta gjør ukedagen viktig).
+// Måned og år sammenlignes med samme kalenderdatoer året før.
 function computeStats(daily, today) {
   const end = dayStr(addDays(today, -1))
   const weekStart = dayStr(addDays(today, -((today.getDay() + 6) % 7)))
   const monthStart = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-01`
   const yearStart = `${today.getFullYear()}-01-01`
 
-  const sum = (start) => {
-    let total = 0
-    let n = 0
-    daily.forEach((r) => {
-      if (r.day >= start && r.day <= end && r.kwh_homey != null) {
-        total += Number(r.kwh_homey)
-        n++
-      }
-    })
-    return { total, n, expected: start > end ? 0 : daysBetween(start, end) }
-  }
+  const period = (key, label, start, prevStart, prevEnd, digits = 0) => ({
+    key,
+    label,
+    digits,
+    cur: sumRange(daily, start, end),
+    prev: sumRange(daily, prevStart, prevEnd),
+    prevStart,
+    prevEnd,
+  })
 
-  const yesterdayRow = daily.find((r) => r.day === end)
   return {
     end,
-    yesterday: yesterdayRow ? Number(yesterdayRow.kwh_homey) : null,
-    week: sum(weekStart),
-    month: sum(monthStart),
-    year: sum(yearStart),
+    periods: [
+      period('day', 'I går', end, shiftDays(end, -364), shiftDays(end, -364), 1),
+      period('week', 'Denne uken (man–søn)', weekStart, shiftDays(weekStart, -364), shiftDays(end, -364)),
+      period('month', 'Denne måneden', monthStart, sameDayLastYear(monthStart), sameDayLastYear(end)),
+      period('year', 'Hittil i år', yearStart, sameDayLastYear(yearStart), sameDayLastYear(end)),
+    ],
   }
+}
+
+// Prosent vises bare når begge periodene har data for alle døgn, ellers blir sammenligningen misvisende.
+function changeText({ cur, prev }) {
+  if (cur.n !== cur.expected || prev.n !== prev.expected || prev.total <= 0) return ''
+  const pct = Math.round(((cur.total - prev.total) / prev.total) * 100)
+  if (pct === 0) return ' · ±0 %'
+  return ` · ${pct > 0 ? '+' : '−'}${nf(Math.abs(pct))} %`
 }
 
 function dataStatus(daily, today) {
@@ -156,34 +186,48 @@ const s = {
   td: { padding: '6px 10px 6px 0', whiteSpace: 'nowrap', borderTop: '1px solid var(--border)' },
 }
 
-function StatBlock({ label, value, sub }) {
+function StatBlock({ label, value, sub, prevLabel, prevValue }) {
   return (
     <div style={{ minWidth: 0 }}>
       <div style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{label}</div>
       <div style={{ fontSize: 20, fontWeight: 600, whiteSpace: 'nowrap' }}>{value}</div>
       <div style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{sub}</div>
+      {prevLabel && (
+        <div style={{ marginTop: 8, borderTop: '1px solid var(--border)', paddingTop: 6 }}>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{prevLabel}</div>
+          <div style={{ fontSize: 14, fontWeight: 500, whiteSpace: 'nowrap' }}>{prevValue}</div>
+        </div>
+      )}
     </div>
   )
 }
 
 function KeyFigures({ daily, today }) {
-  const stats = computeStats(daily, today)
-
-  const period = ({ total, n, expected }) =>
-    expected === 0
-      ? { value: '—', sub: 'ingen døgn ennå' }
-      : { value: kwh(total), sub: `${n} av ${expected} døgn` }
-
-  const week = period(stats.week)
-  const month = period(stats.month)
-  const year = period(stats.year)
+  const { end, periods } = computeStats(daily, today)
 
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px 36px', margin: '16px 0 0' }}>
-      <StatBlock label="I går" value={kwh(stats.yesterday, 1)} sub={shortDate(stats.end)} />
-      <StatBlock label="Denne uken (man–søn)" value={week.value} sub={week.sub} />
-      <StatBlock label="Denne måneden" value={month.value} sub={month.sub} />
-      <StatBlock label="Hittil i år" value={year.value} sub={year.sub} />
+      {periods.map((p) => {
+        const { cur, prev } = p
+        const noDays = cur.expected === 0
+        const range =
+          p.prevStart === p.prevEnd ? shortDate(p.prevStart) : `${shortDate(p.prevStart)}–${shortDate(p.prevEnd)}`
+        const prevValue =
+          prev.n === 0
+            ? 'ingen data'
+            : `${kwh(prev.total, p.digits)}${prev.n < prev.expected ? ` (${prev.n} av ${prev.expected} døgn)` : ''}${changeText(p)}`
+
+        return (
+          <StatBlock
+            key={p.key}
+            label={p.label}
+            value={noDays || cur.n === 0 ? '—' : kwh(cur.total, p.digits)}
+            sub={p.key === 'day' ? shortDate(end) : noDays ? 'ingen døgn ennå' : `${cur.n} av ${cur.expected} døgn`}
+            prevLabel={noDays ? null : `I fjor ${range}`}
+            prevValue={prevValue}
+          />
+        )
+      })}
     </div>
   )
 }
